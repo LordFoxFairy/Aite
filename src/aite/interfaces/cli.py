@@ -61,10 +61,19 @@ _LOG_FILE = "aite.log"
 
 
 def _home_dir() -> Path:
-    """返回 Aite 数据目录：优先 ``AITE_HOME``，否则 ``~/.aite``。"""
+    """返回 Aite 数据目录。
+
+    优先级：
+      1. ``AITE_HOME`` 环境变量（显式覆盖）
+      2. 当前工作目录下的 ``./.aite/``（若已存在，便于项目内 demo）
+      3. ``~/.aite``（全局默认）
+    """
     override = os.environ.get("AITE_HOME")
     if override:
         return Path(override).expanduser()
+    local = Path.cwd() / ".aite"
+    if local.is_dir():
+        return local
     return Path.home() / ".aite"
 
 
