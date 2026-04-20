@@ -57,7 +57,7 @@ AGENTS.local.md
 .mcp.local.json
 
 # ========= 自定义目录 / Custom directories =========
-docs/
+docs/产品需求.md                # 原题（面试方私密材料，不公开）
 tmp/
 tasks/
 worktrees/
