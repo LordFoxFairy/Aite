@@ -1,7 +1,9 @@
-"""Anthropic tool-use 主循环。
+"""LLM tool-use 主循环（供应商无关版）。
 
 本模块位于 application 层，`AgentLoop` 是一个 orchestrator：
-- 串接外部 LLM（Anthropic messages API）与 domain tools（通过 `ToolDispatcher`）；
+- 通过 `LLMProvider`（infrastructure 层的 anti-corruption layer）与外部
+  LLM 对话；不直接依赖 Anthropic / OpenAI 任一 SDK；
+- 串接 `ToolDispatcher`（application 层）执行 domain 动作；
 - 只负责驱动 tool-use 对话协议、维护跨回合的 `pending_map`（token → turn_id），
   以及在达到上限时给用户一个固定回退文本；
 - 业务决策（policy、simulation、签名）全部下沉到 core 层，本层保持薄。
@@ -24,6 +26,7 @@ import uuid
 from typing import Any
 
 from aite.agent.prompts import SYSTEM_PROMPT
+from aite.agent.provider import LLMProvider, ToolCall
 from aite.agent.tools import TOOL_SCHEMAS, ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -46,7 +49,7 @@ def _json(x: Any) -> str:
 
 
 class AgentLoop:
-    """Anthropic tool-use 循环 orchestrator。
+    """LLM tool-use 循环 orchestrator（供应商无关）。
 
     一次 `chat(user_message)` 驱动一整个用户回合，直到：
     - LLM 给出 `stop_reason == "end_turn"`；或
@@ -62,19 +65,34 @@ class AgentLoop:
 
     def __init__(
         self,
-        anthropic_client: Any,
+        provider: LLMProvider,
         dispatcher: ToolDispatcher,
-        model: str = "claude-sonnet-4-6",
-        max_tokens: int = 4096,
+        model: str | None = None,
+        max_tokens: int | None = None,
     ) -> None:
-        self.client = anthropic_client
+        """构造 loop。
+
+        - ``provider``：`LLMProvider` 实现（AnthropicProvider / OpenAIProvider）。
+        - ``model`` / ``max_tokens`` 保留为兼容参数：若提供则覆盖 provider
+          自身的默认设置（把它们写回 provider 的对应属性）。实际运行时
+          调用路径仍只经过 provider。
+        """
+        self.provider = provider
         self.dispatcher = dispatcher
-        self.model = model
-        self.max_tokens = max_tokens
+        # 允许调用方在构造 loop 时覆写 provider 的 model / max_tokens
+        if model is not None and hasattr(provider, "model"):
+            provider.model = model
+        if max_tokens is not None and hasattr(provider, "max_tokens"):
+            provider.max_tokens = max_tokens
+        self.model = getattr(provider, "model", model)
+        self.max_tokens = getattr(provider, "max_tokens", max_tokens)
+
+        # 预先把通用 tool 定义翻译成供应商原生格式，避免每轮重算
+        self._tool_schemas = provider.build_tool_schemas(TOOL_SCHEMAS)
 
     def chat(self, user_message: str) -> str:
         """运行一次用户 turn，返回最终 assistant 文本。"""
-        messages: list[dict] = [
+        conversation: list[dict] = [
             {"role": "user", "content": user_message},
         ]
         # 仅本次 chat 会话有效的 token → turn_id 映射
@@ -82,106 +100,100 @@ class AgentLoop:
         final_text_parts: list[str] = []
 
         for _iter in range(MAX_TOOL_ITERATIONS):
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                system=[
-                    {
-                        "type": "text",
-                        "text": SYSTEM_PROMPT,
-                        "cache_control": {"type": "ephemeral"},
-                    }
-                ],
-                tools=TOOL_SCHEMAS,
-                messages=messages,
+            response = self.provider.create_message(
+                system_prompt=SYSTEM_PROMPT,
+                tools=self._tool_schemas,
+                conversation=conversation,
             )
 
-            assistant_blocks: list[dict] = []
-            tool_results: list[dict] = []
-            iter_tool_calls = 0
-            iter_has_text = False
+            iter_tool_calls = len(response.tool_calls)
+            iter_has_text = bool(response.text_parts)
+            final_text_parts.extend(response.text_parts)
 
-            for block in response.content:
-                if block.type == "text":
-                    iter_has_text = True
-                    final_text_parts.append(block.text)
-                    assistant_blocks.append({"type": "text", "text": block.text})
-                elif block.type == "tool_use":
-                    iter_tool_calls += 1
-                    assistant_blocks.append(
-                        {
-                            "type": "tool_use",
-                            "id": block.id,
-                            "name": block.name,
-                            "input": block.input,
-                        }
-                    )
-                    # 决定 turn_id：带 token 且命中 map → 复用；否则分配新 uuid
-                    args = block.input or {}
-                    token = args.get("confirmation_token")
-                    if token and token in pending_map:
-                        turn_id = pending_map[token]
-                    else:
-                        turn_id = uuid.uuid4().hex
+            # 先把 assistant 回合（含 tool_use 请求）塞回 conversation
+            conversation.append(
+                self.provider.format_assistant_message(
+                    response.text_parts,
+                    response.tool_calls,
+                )
+            )
 
-                    result = self.dispatcher.call(block.name, args, turn_id=turn_id)
+            # 再逐个执行 tool_use
+            tool_result_msgs: list[dict] = []
+            for tc in response.tool_calls:
+                args = tc.input or {}
+                token = args.get("confirmation_token")
+                turn_id = (
+                    pending_map[token]
+                    if token and token in pending_map
+                    else uuid.uuid4().hex
+                )
 
-                    # 根据 result 更新 pending_map
-                    rec = result.get("record") if isinstance(result, dict) else None
-                    if rec and rec.get("status") == "pending_confirmation":
-                        tok = (rec.get("policy") or {}).get("confirmation_token")
-                        if tok:
-                            pending_map[tok] = turn_id
-                            logger.info(
-                                "loop.pending_map.set token_fp=%s turn_id=%s",
-                                _token_fp(tok),
-                                turn_id,
-                            )
-                    if rec and rec.get("status") in (
-                        "token_consumed",
-                        "submitted",
-                        "rejected",
-                        "expired",
-                        "failed",
-                    ):
-                        # 清理同 turn_id 的 token 条目
-                        to_remove = [k for k, v in pending_map.items() if v == turn_id]
-                        for k in to_remove:
-                            pending_map.pop(k, None)
-                            logger.info(
-                                "loop.pending_map.clear token_fp=%s turn_id=%s",
-                                _token_fp(k),
-                                turn_id,
-                            )
+                result = self.dispatcher.call(tc.name, args, turn_id=turn_id)
 
-                    tool_results.append(
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            "content": _json(result),
-                        }
-                    )
+                rec = result.get("record") if isinstance(result, dict) else None
+                if rec and rec.get("status") == "pending_confirmation":
+                    tok = (rec.get("policy") or {}).get("confirmation_token")
+                    if tok:
+                        pending_map[tok] = turn_id
+                        logger.info(
+                            "loop.pending_map.set token_fp=%s turn_id=%s",
+                            _token_fp(tok),
+                            turn_id,
+                        )
+                if rec and rec.get("status") in (
+                    "token_consumed",
+                    "submitted",
+                    "rejected",
+                    "expired",
+                    "failed",
+                ):
+                    to_remove = [k for k, v in pending_map.items() if v == turn_id]
+                    for k in to_remove:
+                        pending_map.pop(k, None)
+                        logger.info(
+                            "loop.pending_map.clear token_fp=%s turn_id=%s",
+                            _token_fp(k),
+                            turn_id,
+                        )
+
+                tool_result_msgs.append(
+                    self.provider.format_tool_result(tc.id, _json(result))
+                )
 
             logger.info(
-                "loop.iter iter=%d stop_reason=%s tool_calls=%d has_text=%s",
+                "loop.iter provider=%s iter=%d stop_reason=%s tool_calls=%d has_text=%s",
+                self.provider.name,
                 _iter,
                 response.stop_reason,
                 iter_tool_calls,
                 iter_has_text,
             )
 
-            messages.append({"role": "assistant", "content": assistant_blocks})
             if response.stop_reason == "end_turn":
                 return "\n".join(final_text_parts)
-            if not tool_results:
+            if not tool_result_msgs:
                 # LLM 没要求 tool_use 也没显式 end_turn：当作终止
                 return "\n".join(final_text_parts)
-            messages.append({"role": "user", "content": tool_results})
+
+            # OpenAI 要求每个 tool_call 用独立的 role="tool" 消息，而 Anthropic
+            # 可以把多个 tool_result 合进一条 user message。这里按 provider
+            # 返回的单条形状逐条 append，两种格式都兼容。
+            for msg in tool_result_msgs:
+                conversation.append(msg)
 
         # 达到迭代上限：返回固定回退文本
-        logger.warning("loop.max_iterations_reached max=%d", MAX_TOOL_ITERATIONS)
+        logger.warning(
+            "loop.max_iterations_reached provider=%s max=%d",
+            self.provider.name,
+            MAX_TOOL_ITERATIONS,
+        )
         return (
             "Agent 达到本轮最大工具调用数（"
             + str(MAX_TOOL_ITERATIONS)
             + "），已停止。历史见审计日志。"
         )
+
+
+# 供外部静默引用，让 "ToolCall" 成为 loop 模块的公开符号（便于下游 import）
+__all__ = ["AgentLoop", "MAX_TOOL_ITERATIONS", "ToolCall"]
