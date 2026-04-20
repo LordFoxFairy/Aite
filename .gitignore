@@ -61,6 +61,7 @@ docs/
 tmp/
 tasks/
 worktrees/
+.aite/                         # keystore / policy.json / audit.jsonl / aite.log
 
 # ========= Python =========
 __pycache__/
