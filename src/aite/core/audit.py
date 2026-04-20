@@ -93,16 +93,32 @@ class AuditLog:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
     def _read_last_entry_hash(self, f) -> str:
+        # 向后定位最后一条完整的 JSONL 记录。
+        # 按块扩展读取窗口，直到窗口内至少包含一个完整换行分隔符为止，
+        # 避免单条 record 超过固定 tail 窗口导致读到半行 JSON。
         f.seek(0, 2)
         size = f.tell()
         if size == 0:
             return _ZERO_HASH
-        # 向后找最后一个换行
-        f.seek(max(0, size - 4096))
-        tail = f.read().strip().splitlines()
-        if not tail:
+        window = 4096
+        while True:
+            start = max(0, size - window)
+            f.seek(start)
+            buf = f.read().rstrip(b"\n" if isinstance(f.read(0), bytes) else "\n")
+            # 若窗口覆盖整个文件，就无需再扩大
+            if start == 0:
+                break
+            # 窗口未覆盖到文件头，必须包含至少一个换行才能确认"最后完整行"是完整的
+            if (b"\n" if isinstance(buf, bytes) else "\n") in buf:
+                break
+            if window >= size:
+                break
+            window *= 2
+        text = buf.decode("utf-8") if isinstance(buf, bytes) else buf
+        lines = text.strip().splitlines()
+        if not lines:
             return _ZERO_HASH
-        last = json.loads(tail[-1])
+        last = json.loads(lines[-1])
         return last["entry_hash"]
 
     def _maybe_hash_token(self, p: PolicyDecision) -> PolicyDecision:

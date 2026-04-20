@@ -96,10 +96,13 @@ class ChainClient:
         return n
 
     def send_raw(self, raw: bytes) -> str:
-        # Never log the raw signed bytes themselves.
+        # 广播签名后的 raw tx；永远不 log raw 字节本身
         try:
             h = self._w3.eth.send_raw_transaction(raw)
-            tx_hash = "0x" + h.hex() if isinstance(h, (bytes, bytearray)) else str(h)
+            # web3.py v7 返回 HexBytes（bytes 子类），其 .hex() 在 hexbytes>=1.0 下已含 "0x" 前缀
+            # 纯 bytes 的 .hex() 不含前缀。这里做幂等规范化，避免 "0x0x..." 重复前缀
+            raw_hex = h.hex() if isinstance(h, (bytes, bytearray)) else str(h)
+            tx_hash = raw_hex if raw_hex.startswith("0x") else "0x" + raw_hex
             logger.info("Broadcast tx", extra={"tx_hash": tx_hash})
             return tx_hash
         except Exception as e:

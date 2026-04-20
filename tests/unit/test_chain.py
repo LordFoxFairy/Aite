@@ -66,6 +66,16 @@ class TestChainClient:
         assert h.startswith("0x")
         assert len(h) == 66
 
+    def test_send_raw_hexbytes_no_double_prefix(self, mock_w3):
+        # web3.py v7 实际返回 HexBytes，其 .hex() 已含 "0x"；不应出现 "0x0x..."
+        from hexbytes import HexBytes
+        mock_w3.eth.send_raw_transaction.return_value = HexBytes("0x" + "ab" * 32)
+        c = ChainClient("http://rpc")
+        h = c.send_raw(b"rawdata")
+        assert h.startswith("0x")
+        assert not h.startswith("0x0x")
+        assert len(h) == 66
+
     def test_send_raw_error_wraps(self, mock_w3):
         mock_w3.eth.send_raw_transaction.side_effect = RuntimeError("nonce too low")
         c = ChainClient("http://rpc")
