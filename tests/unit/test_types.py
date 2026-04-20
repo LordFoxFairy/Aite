@@ -197,3 +197,32 @@ class TestTxRecord:
         )
         assert rec.prev_hash == "0" * 64
         assert rec.entry_hash == "1" * 64
+
+
+from aite.core.types import PolicyConfig
+
+
+class TestPolicyConfig:
+    def test_default_construction(self):
+        cfg = PolicyConfig(
+            per_tx_cap_wei=10**17,       # 0.1 ETH
+            daily_cap_wei=10**18,        # 1 ETH
+            erc20_per_tx_cap={},
+            erc20_daily_cap={},
+            recipient_allowlist=set(),
+            token_allowlist=set(),
+            rate_limit_per_minute=10,
+            require_confirmation_above_wei=10**16,  # 0.01 ETH
+        )
+        assert cfg.per_tx_cap_wei == 10**17
+
+    def test_is_mutable_dataclass(self):
+        """PolicyConfig 不冻结（CLI 可增改白名单）。"""
+        cfg = PolicyConfig(
+            per_tx_cap_wei=1, daily_cap_wei=1,
+            erc20_per_tx_cap={}, erc20_daily_cap={},
+            recipient_allowlist=set(), token_allowlist=set(),
+            rate_limit_per_minute=1, require_confirmation_above_wei=1,
+        )
+        cfg.recipient_allowlist.add(ADDR_A)
+        assert ADDR_A in cfg.recipient_allowlist

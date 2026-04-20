@@ -87,3 +87,15 @@ class TxRecord:
     timestamp: datetime
     prev_hash: str                       # 64 hex chars
     entry_hash: str                      # 64 hex chars
+
+
+@dataclass
+class PolicyConfig:
+    per_tx_cap_wei: int                              # ETH 单笔上限
+    daily_cap_wei: int                               # ETH 日累计
+    erc20_per_tx_cap: dict[ChecksumAddress, int]
+    erc20_daily_cap: dict[ChecksumAddress, int]
+    recipient_allowlist: set[ChecksumAddress]
+    token_allowlist: set[ChecksumAddress]
+    rate_limit_per_minute: int
+    require_confirmation_above_wei: int              # ETH；ERC-20 始终需确认
