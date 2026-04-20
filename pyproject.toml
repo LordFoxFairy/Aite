@@ -9,6 +9,7 @@ dependencies = [
     "eth-utils>=5",
     "eth-typing>=5",
     "anthropic>=0.40",
+    "openai>=1.50",
     "click>=8.1",
     "cryptography>=43",
     "argon2-cffi>=23",

@@ -12,9 +12,12 @@ DDD 定位：
     - ``AITE_RPC_URL``：Sepolia RPC endpoint（``chat`` / ``balance`` / ``tx``
       所需）。
     - ``AITE_CHAIN_ID``：链 ID，默认 ``11155111`` (Sepolia)。
-    - ``AITE_MODEL``：Anthropic 模型名，默认 ``claude-sonnet-4-6``。
+    - ``AITE_LLM_PROVIDER``：LLM 供应商，``anthropic`` (默认) 或 ``openai``。
+    - ``AITE_MODEL``：模型名；不同 provider 的默认值不同
+      (anthropic→``claude-sonnet-4-6``、openai→``gpt-4o-mini``)。
     - ``AITE_LOG_LEVEL``：日志级别，默认 ``INFO``。
-    - ``ANTHROPIC_API_KEY``：Anthropic SDK 自动读取。
+    - ``ANTHROPIC_API_KEY``：Anthropic SDK 自动读取（provider=anthropic 必需）。
+    - ``OPENAI_API_KEY``：OpenAI SDK 自动读取（provider=openai 必需）。
     - ``AITE_IMPORT_PRIVATE_KEY``：仅 ``init --import-from-env`` 读取。
 
 安全：CLI 只做 setup，不额外打印敏感字段（地址/金额/hash 等详细字段由 core
@@ -34,6 +37,7 @@ import click
 from eth_utils import to_checksum_address
 
 from aite.agent.loop import AgentLoop
+from aite.agent.provider import AnthropicProvider, LLMProvider, OpenAIProvider
 from aite.agent.tools import ToolDispatcher
 from aite.core.audit import AuditLog
 from aite.core.chain import ChainClient
@@ -440,7 +444,8 @@ def cmd_chat() -> None:
         3. 连 RPC (``AITE_RPC_URL``)
         4. 打开 AuditLog 并 **先** 校验 hash 链，链破则 exit 2
         5. 构造 PolicyEngine / Simulator / Signer / Dispatcher (verbose)
-        6. 构造 Anthropic client（缺少 API key 时 exit 3）
+        6. 根据 ``AITE_LLM_PROVIDER`` 构造对应 LLMProvider（Anthropic / OpenAI）
+           并校验 API key（缺失时 exit 3）
         7. 进入 REPL：`> ` 提示符，输入 exit/quit/Ctrl-C 退出
     """
     home = _home_dir()
@@ -479,30 +484,60 @@ def cmd_chat() -> None:
     signer = Signer(ks, chain, policy, simulator, audit)
     dispatcher = _VerboseDispatcher(signer, chain, audit)
 
-    # Anthropic client 构造；缺少 API key 时 graceful 退出
-    try:
-        import anthropic
-    except ImportError:
-        click.echo("缺少 anthropic SDK，请 `pip install anthropic`。", err=True)
-        sys.exit(3)
-
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    # LLM provider 选择：AITE_LLM_PROVIDER ∈ {anthropic (默认), openai}
+    provider_name = os.environ.get("AITE_LLM_PROVIDER", "anthropic").strip().lower()
+    provider: LLMProvider
+    if provider_name == "anthropic":
+        try:
+            import anthropic
+        except ImportError:
+            click.echo("缺少 anthropic SDK，请 `pip install anthropic`。", err=True)
+            sys.exit(3)
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            click.echo(
+                "错误：环境变量 ANTHROPIC_API_KEY 未设置；无法启动 chat。",
+                err=True,
+            )
+            sys.exit(3)
+        try:
+            ant_client: Any = anthropic.Anthropic()
+        except Exception as e:  # noqa: BLE001
+            click.echo(f"Anthropic client 初始化失败: {e}", err=True)
+            sys.exit(3)
+        model = os.environ.get("AITE_MODEL", "claude-sonnet-4-6")
+        provider = AnthropicProvider(client=ant_client, model=model)
+    elif provider_name == "openai":
+        try:
+            import openai
+        except ImportError:
+            click.echo("缺少 openai SDK，请 `pip install openai`。", err=True)
+            sys.exit(3)
+        if not os.environ.get("OPENAI_API_KEY"):
+            click.echo(
+                "错误：环境变量 OPENAI_API_KEY 未设置；无法启动 chat。",
+                err=True,
+            )
+            sys.exit(3)
+        try:
+            oai_client: Any = openai.OpenAI()
+        except Exception as e:  # noqa: BLE001
+            click.echo(f"OpenAI client 初始化失败: {e}", err=True)
+            sys.exit(3)
+        model = os.environ.get("AITE_MODEL", "gpt-4o-mini")
+        provider = OpenAIProvider(client=oai_client, model=model)
+    else:
         click.echo(
-            "错误：环境变量 ANTHROPIC_API_KEY 未设置；无法启动 chat。",
+            f"错误：未知 AITE_LLM_PROVIDER={provider_name!r}，支持 anthropic / openai。",
             err=True,
         )
         sys.exit(3)
 
-    try:
-        ant_client: Any = anthropic.Anthropic()
-    except Exception as e:  # noqa: BLE001
-        click.echo(f"Anthropic client 初始化失败: {e}", err=True)
-        sys.exit(3)
+    loop = AgentLoop(provider, dispatcher, model=model)
 
-    model = os.environ.get("AITE_MODEL", "claude-sonnet-4-6")
-    loop = AgentLoop(ant_client, dispatcher, model=model)
-
-    click.echo(f"Aite chat 已就绪 (address={ks.address}, model={model})")
+    click.echo(
+        f"Aite chat 已就绪 (address={ks.address}, "
+        f"provider={provider.name}, model={model})"
+    )
     click.echo("输入 exit / quit / Ctrl-D 退出。")
     while True:
         try:
