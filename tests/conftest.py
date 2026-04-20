@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from eth_utils import to_checksum_address
@@ -6,10 +6,8 @@ from eth_utils import to_checksum_address
 from aite.core.types import (
     PolicyConfig,
     PolicyDecision,
-    SimResult,
     TransferIntent,
 )
-
 
 ADDR_AGENT = to_checksum_address("0x" + "1" * 40)
 ADDR_ALICE = to_checksum_address("0x" + "a" * 40)
@@ -64,4 +62,4 @@ def permissive_policy_config():
 @pytest.fixture
 def frozen_now():
     """统一时钟基准，测试中注入 PolicyEngine。"""
-    return datetime(2026, 4, 20, 12, 0, 0, tzinfo=timezone.utc)
+    return datetime(2026, 4, 20, 12, 0, 0, tzinfo=UTC)

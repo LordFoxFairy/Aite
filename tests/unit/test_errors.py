@@ -1,11 +1,10 @@
-import pytest
 from aite.core.errors import (
     AiteError,
-    WalletError,
+    AuditError,
     ChainError,
     PolicyError,
     SimulatorError,
-    AuditError,
+    WalletError,
 )
 
 

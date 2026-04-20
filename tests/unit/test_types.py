@@ -1,10 +1,20 @@
-from decimal import Decimal
+import dataclasses
+from datetime import UTC, datetime
+from typing import get_args
 
 import pytest
 from eth_utils import to_checksum_address
 
-from aite.core.types import TransferIntent, SimResult
-
+from aite.core.types import (
+    PolicyConfig,
+    PolicyDecision,
+    PreviewResult,
+    SimResult,
+    TransferIntent,
+    TxRecord,
+    TxRecordDraft,
+    TxStatus,
+)
 
 ADDR_A = to_checksum_address("0x" + "a" * 40)
 ADDR_B = to_checksum_address("0x" + "b" * 40)
@@ -26,7 +36,6 @@ class TestTransferIntent:
         assert intent.token is None
 
     def test_intent_is_frozen(self):
-        import dataclasses
         intent = TransferIntent(
             kind="eth", to=ADDR_A, amount_base=1, token=None, memo=None
         )
@@ -79,11 +88,6 @@ class TestSimResult:
         assert r.revert_reason is None
 
 
-from datetime import datetime, timezone
-
-from aite.core.types import PolicyDecision, PreviewResult
-
-
 class TestPolicyDecision:
     def test_permit_decision(self):
         d = PolicyDecision(
@@ -99,7 +103,7 @@ class TestPolicyDecision:
         assert d.code == "PERMIT"
 
     def test_requires_confirmation_carries_token(self):
-        exp = datetime(2026, 4, 20, 12, 5, tzinfo=timezone.utc)
+        exp = datetime(2026, 4, 20, 12, 5, tzinfo=UTC)
         d = PolicyDecision(
             allow=True,
             reason="needs confirm",
@@ -114,7 +118,6 @@ class TestPolicyDecision:
         assert d.confirmation_expires_at == exp
 
     def test_decision_frozen(self):
-        import dataclasses
         d = PolicyDecision(
             allow=False, reason="r", code="PER_TX_CAP_EXCEEDED",
             details={}, requires_confirmation=False,
@@ -136,9 +139,6 @@ class TestPreviewResult:
         assert pr.sim is None
 
 
-from aite.core.types import TxRecord, TxRecordDraft, TxStatus
-
-
 class TestTxRecord:
     def _base_intent(self):
         return TransferIntent(
@@ -153,7 +153,6 @@ class TestTxRecord:
         )
 
     def test_txrecord_has_all_status_values(self):
-        from typing import get_args
         args = get_args(TxStatus)
         assert "rejected" in args
         assert "pending_confirmation" in args
@@ -180,8 +179,6 @@ class TestTxRecord:
         assert not hasattr(draft, "timestamp")
 
     def test_record_has_chain_fields(self):
-        import hashlib
-        from datetime import datetime, timezone
         rec = TxRecord(
             turn_id="t1",
             tx_hash=None,
@@ -191,15 +188,12 @@ class TestTxRecord:
             status="rejected",
             nonce=None,
             prompt_hash=None,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             prev_hash="0" * 64,
             entry_hash="1" * 64,
         )
         assert rec.prev_hash == "0" * 64
         assert rec.entry_hash == "1" * 64
-
-
-from aite.core.types import PolicyConfig
 
 
 class TestPolicyConfig:

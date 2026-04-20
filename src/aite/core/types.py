@@ -46,8 +46,8 @@ class PolicyDecision:
 
 @dataclass(frozen=True)
 class PreviewResult:
-    decision: "PolicyDecision"
-    sim: "SimResult | None"
+    decision: PolicyDecision
+    sim: SimResult | None
 
 
 TxStatus = Literal[
