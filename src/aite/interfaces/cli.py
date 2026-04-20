@@ -374,10 +374,8 @@ def cmd_balance() -> None:
         click.echo(f"keystore 读失败: {exc}", err=True)
         sys.exit(1)
 
-    rpc = os.environ.get("AITE_RPC_URL")
-    if not rpc:
-        click.echo("错误：环境变量 AITE_RPC_URL 未设置。", err=True)
-        sys.exit(1)
+    # RPC：未设置 AITE_RPC_URL 时使用 PublicNode Sepolia 免费端点
+    rpc = os.environ.get("AITE_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com")
     chain_id = int(os.environ.get("AITE_CHAIN_ID", "11155111"))
     try:
         chain = ChainClient(rpc_url=rpc, chain_id=chain_id)
@@ -472,10 +470,8 @@ def cmd_chat() -> None:
 
     cfg = _get_store().load()
 
-    rpc = os.environ.get("AITE_RPC_URL")
-    if not rpc:
-        click.echo("错误：环境变量 AITE_RPC_URL 未设置。", err=True)
-        sys.exit(1)
+    # RPC：未设置 AITE_RPC_URL 时使用 PublicNode Sepolia 免费端点
+    rpc = os.environ.get("AITE_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com")
     chain_id = int(os.environ.get("AITE_CHAIN_ID", "11155111"))
     try:
         chain = ChainClient(rpc_url=rpc, chain_id=chain_id)
@@ -632,10 +628,8 @@ def cmd_tx(tx_hash: str) -> None:
     非阻塞（timeout=0）：若尚未上链则打印 ``pending``，否则打印 status +
     gasUsed + blockNumber。
     """
-    rpc = os.environ.get("AITE_RPC_URL")
-    if not rpc:
-        click.echo("错误：环境变量 AITE_RPC_URL 未设置。", err=True)
-        sys.exit(1)
+    # RPC：未设置 AITE_RPC_URL 时使用 PublicNode Sepolia 免费端点
+    rpc = os.environ.get("AITE_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com")
     chain_id = int(os.environ.get("AITE_CHAIN_ID", "11155111"))
     try:
         chain = ChainClient(rpc_url=rpc, chain_id=chain_id)
