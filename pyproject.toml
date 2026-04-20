@@ -1,0 +1,49 @@
+[project]
+name = "aite"
+version = "0.1.0"
+description = "AI Agent crypto wallet demo on Sepolia"
+requires-python = ">=3.11"
+dependencies = [
+    "web3>=7,<8",
+    "eth-account>=0.13,<1",
+    "eth-utils>=5",
+    "eth-typing>=5",
+    "anthropic>=0.40",
+    "click>=8.1",
+    "cryptography>=43",
+    "argon2-cffi>=23",
+    "python-dotenv>=1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-mock>=3.12",
+    "eth-tester[py-evm]>=0.12",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[project.scripts]
+aite = "aite.interfaces.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aite"]
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: real-network tests (Sepolia), skipped by default",
+]
+addopts = "-ra --strict-markers"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "N", "SIM"]
