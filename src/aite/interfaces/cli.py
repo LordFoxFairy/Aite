@@ -484,53 +484,102 @@ def cmd_chat() -> None:
     signer = Signer(ks, chain, policy, simulator, audit)
     dispatcher = _VerboseDispatcher(signer, chain, audit)
 
-    # LLM provider 选择：AITE_LLM_PROVIDER ∈ {anthropic (默认), openai}
-    provider_name = os.environ.get("AITE_LLM_PROVIDER", "anthropic").strip().lower()
+    # LLM provider 选择优先级：
+    #   1) AITE_LLM_PROVIDER env 显式覆盖（anthropic / openai）
+    #   2) 找到 .aite/config.json 且含 router.default → 用其指定的 provider + base_url
+    #   3) 默认走 anthropic
+    explicit = os.environ.get("AITE_LLM_PROVIDER", "").strip().lower()
     provider: LLMProvider
-    if provider_name == "anthropic":
-        try:
-            import anthropic
-        except ImportError:
-            click.echo("缺少 anthropic SDK，请 `pip install anthropic`。", err=True)
-            sys.exit(3)
-        if not os.environ.get("ANTHROPIC_API_KEY"):
+    model: str = ""
+
+    if not explicit:
+        # 尝试路由 config
+        from aite.interfaces.llm_router import find_config, resolve
+        cfg_path = find_config()
+        if cfg_path is not None:
+            try:
+                alias = os.environ.get("AITE_ROUTE")  # 可选：别名切换
+                resolved = resolve(cfg_path, alias=alias)
+            except AiteError as e:
+                click.echo(f"读取 {cfg_path} 失败：[{e.code}] {e.message}", err=True)
+                sys.exit(3)
+            try:
+                if resolved.protocol == "openai":
+                    import openai
+                    oai_client: Any = openai.OpenAI(
+                        api_key=resolved.api_key,
+                        base_url=resolved.base_url,
+                    )
+                    provider = OpenAIProvider(client=oai_client, model=resolved.model)
+                else:  # anthropic 协议（自定义 base_url 支持）
+                    import anthropic
+                    ant_kwargs: dict[str, Any] = {"api_key": resolved.api_key}
+                    if resolved.base_url:
+                        ant_kwargs["base_url"] = resolved.base_url
+                    ant_client: Any = anthropic.Anthropic(**ant_kwargs)
+                    provider = AnthropicProvider(client=ant_client, model=resolved.model)
+                model = resolved.model
+                click.echo(
+                    f"已从 {cfg_path} 加载路由：provider={resolved.provider_name} "
+                    f"protocol={resolved.protocol} model={resolved.model}"
+                )
+            except ImportError as e:
+                click.echo(f"缺少 SDK：{e}", err=True)
+                sys.exit(3)
+            except Exception as e:  # noqa: BLE001
+                click.echo(f"LLM client 初始化失败: {e}", err=True)
+                sys.exit(3)
+        else:
+            # 无 config.json，回退到默认 anthropic
+            explicit = "anthropic"
+
+    # 若 config 路径已经完成 provider 构造（model 非空），跳过下方 explicit 分支
+    if not model:
+        provider_name = explicit  # 仅在显式模式使用
+        if explicit == "anthropic":
+            try:
+                import anthropic
+            except ImportError:
+                click.echo("缺少 anthropic SDK，请 `pip install anthropic`。", err=True)
+                sys.exit(3)
+            if not os.environ.get("ANTHROPIC_API_KEY"):
+                click.echo(
+                    "错误：环境变量 ANTHROPIC_API_KEY 未设置；无法启动 chat。",
+                    err=True,
+                )
+                sys.exit(3)
+            try:
+                ant_client_explicit: Any = anthropic.Anthropic()
+            except Exception as e:  # noqa: BLE001
+                click.echo(f"Anthropic client 初始化失败: {e}", err=True)
+                sys.exit(3)
+            model = os.environ.get("AITE_MODEL", "claude-sonnet-4-6")
+            provider = AnthropicProvider(client=ant_client_explicit, model=model)
+        elif provider_name == "openai":
+            try:
+                import openai
+            except ImportError:
+                click.echo("缺少 openai SDK，请 `pip install openai`。", err=True)
+                sys.exit(3)
+            if not os.environ.get("OPENAI_API_KEY"):
+                click.echo(
+                    "错误：环境变量 OPENAI_API_KEY 未设置；无法启动 chat。",
+                    err=True,
+                )
+                sys.exit(3)
+            try:
+                oai_client_explicit: Any = openai.OpenAI()
+            except Exception as e:  # noqa: BLE001
+                click.echo(f"OpenAI client 初始化失败: {e}", err=True)
+                sys.exit(3)
+            model = os.environ.get("AITE_MODEL", "gpt-4o-mini")
+            provider = OpenAIProvider(client=oai_client_explicit, model=model)
+        else:
             click.echo(
-                "错误：环境变量 ANTHROPIC_API_KEY 未设置；无法启动 chat。",
+                f"错误：未知 AITE_LLM_PROVIDER={provider_name!r}，支持 anthropic / openai。",
                 err=True,
             )
             sys.exit(3)
-        try:
-            ant_client: Any = anthropic.Anthropic()
-        except Exception as e:  # noqa: BLE001
-            click.echo(f"Anthropic client 初始化失败: {e}", err=True)
-            sys.exit(3)
-        model = os.environ.get("AITE_MODEL", "claude-sonnet-4-6")
-        provider = AnthropicProvider(client=ant_client, model=model)
-    elif provider_name == "openai":
-        try:
-            import openai
-        except ImportError:
-            click.echo("缺少 openai SDK，请 `pip install openai`。", err=True)
-            sys.exit(3)
-        if not os.environ.get("OPENAI_API_KEY"):
-            click.echo(
-                "错误：环境变量 OPENAI_API_KEY 未设置；无法启动 chat。",
-                err=True,
-            )
-            sys.exit(3)
-        try:
-            oai_client: Any = openai.OpenAI()
-        except Exception as e:  # noqa: BLE001
-            click.echo(f"OpenAI client 初始化失败: {e}", err=True)
-            sys.exit(3)
-        model = os.environ.get("AITE_MODEL", "gpt-4o-mini")
-        provider = OpenAIProvider(client=oai_client, model=model)
-    else:
-        click.echo(
-            f"错误：未知 AITE_LLM_PROVIDER={provider_name!r}，支持 anthropic / openai。",
-            err=True,
-        )
-        sys.exit(3)
 
     loop = AgentLoop(provider, dispatcher, model=model)
 
