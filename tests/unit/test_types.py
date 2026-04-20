@@ -134,3 +134,66 @@ class TestPreviewResult:
         pr = PreviewResult(decision=d, sim=None)
         assert pr.decision.code == "PERMIT"
         assert pr.sim is None
+
+
+from aite.core.types import TxRecord, TxRecordDraft, TxStatus
+
+
+class TestTxRecord:
+    def _base_intent(self):
+        return TransferIntent(
+            kind="eth", to=ADDR_A, amount_base=10**15, token=None, memo=None
+        )
+
+    def _base_policy(self):
+        return PolicyDecision(
+            allow=True, reason="ok", code="PERMIT", details={},
+            requires_confirmation=False,
+            confirmation_token=None, confirmation_expires_at=None,
+        )
+
+    def test_txrecord_has_all_status_values(self):
+        from typing import get_args
+        args = get_args(TxStatus)
+        assert "rejected" in args
+        assert "pending_confirmation" in args
+        assert "submitted" in args
+        assert "confirmed" in args
+        assert "failed" in args
+        assert "expired" in args
+        assert "token_consumed" in args
+
+    def test_draft_missing_chain_fields(self):
+        draft = TxRecordDraft(
+            turn_id="t1",
+            tx_hash=None,
+            intent=self._base_intent(),
+            sim=None,
+            policy=self._base_policy(),
+            status="rejected",
+            nonce=None,
+            prompt_hash=None,
+        )
+        # draft 不含 prev_hash / entry_hash / timestamp
+        assert not hasattr(draft, "prev_hash")
+        assert not hasattr(draft, "entry_hash")
+        assert not hasattr(draft, "timestamp")
+
+    def test_record_has_chain_fields(self):
+        import hashlib
+        from datetime import datetime, timezone
+        rec = TxRecord(
+            turn_id="t1",
+            tx_hash=None,
+            intent=self._base_intent(),
+            sim=None,
+            policy=self._base_policy(),
+            status="rejected",
+            nonce=None,
+            prompt_hash=None,
+            timestamp=datetime.now(timezone.utc),
+            prev_hash="0" * 64,
+            entry_hash="1" * 64,
+        )
+        assert rec.prev_hash == "0" * 64
+        assert rec.entry_hash == "1" * 64

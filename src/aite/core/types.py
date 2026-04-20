@@ -48,3 +48,42 @@ class PolicyDecision:
 class PreviewResult:
     decision: "PolicyDecision"
     sim: "SimResult | None"
+
+
+TxStatus = Literal[
+    "rejected",
+    "pending_confirmation",
+    "submitted",
+    "confirmed",
+    "failed",
+    "expired",
+    "token_consumed",
+]
+
+
+@dataclass(frozen=True)
+class TxRecordDraft:
+    """TxRecord 去掉审计链字段；由 AuditLog.append 补全。"""
+    turn_id: str
+    tx_hash: str | None
+    intent: TransferIntent
+    sim: SimResult | None
+    policy: PolicyDecision
+    status: TxStatus
+    nonce: int | None
+    prompt_hash: str | None
+
+
+@dataclass(frozen=True)
+class TxRecord:
+    turn_id: str
+    tx_hash: str | None
+    intent: TransferIntent
+    sim: SimResult | None
+    policy: PolicyDecision
+    status: TxStatus
+    nonce: int | None
+    prompt_hash: str | None
+    timestamp: datetime
+    prev_hash: str                       # 64 hex chars
+    entry_hash: str                      # 64 hex chars
