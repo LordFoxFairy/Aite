@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from datetime import datetime
+from typing import Any, Literal
 
 from eth_typing import ChecksumAddress
 from eth_utils import keccak
@@ -30,3 +31,20 @@ class SimResult:
     balance_after_base: int
     eth_balance_after_wei: int
     revert_reason: str | None
+
+
+@dataclass(frozen=True)
+class PolicyDecision:
+    allow: bool
+    reason: str
+    code: str
+    details: dict[str, Any]
+    requires_confirmation: bool
+    confirmation_token: str | None         # raw in-memory; sha256 hex in audit
+    confirmation_expires_at: datetime | None
+
+
+@dataclass(frozen=True)
+class PreviewResult:
+    decision: "PolicyDecision"
+    sim: "SimResult | None"

@@ -77,3 +77,60 @@ class TestSimResult:
         )
         assert r.ok is True
         assert r.revert_reason is None
+
+
+from datetime import datetime, timezone
+
+from aite.core.types import PolicyDecision, PreviewResult
+
+
+class TestPolicyDecision:
+    def test_permit_decision(self):
+        d = PolicyDecision(
+            allow=True,
+            reason="ok",
+            code="PERMIT",
+            details={},
+            requires_confirmation=False,
+            confirmation_token=None,
+            confirmation_expires_at=None,
+        )
+        assert d.allow is True
+        assert d.code == "PERMIT"
+
+    def test_requires_confirmation_carries_token(self):
+        exp = datetime(2026, 4, 20, 12, 5, tzinfo=timezone.utc)
+        d = PolicyDecision(
+            allow=True,
+            reason="needs confirm",
+            code="REQUIRES_CONFIRMATION",
+            details={"threshold_wei": 10**17},
+            requires_confirmation=True,
+            confirmation_token="raw_abc",
+            confirmation_expires_at=exp,
+        )
+        assert d.requires_confirmation is True
+        assert d.confirmation_token == "raw_abc"
+        assert d.confirmation_expires_at == exp
+
+    def test_decision_frozen(self):
+        import dataclasses
+        d = PolicyDecision(
+            allow=False, reason="r", code="PER_TX_CAP_EXCEEDED",
+            details={}, requires_confirmation=False,
+            confirmation_token=None, confirmation_expires_at=None,
+        )
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            d.allow = True  # type: ignore[misc]
+
+
+class TestPreviewResult:
+    def test_has_decision_and_sim(self):
+        d = PolicyDecision(
+            allow=True, reason="ok", code="PERMIT", details={},
+            requires_confirmation=False,
+            confirmation_token=None, confirmation_expires_at=None,
+        )
+        pr = PreviewResult(decision=d, sim=None)
+        assert pr.decision.code == "PERMIT"
+        assert pr.sim is None
